@@ -46,11 +46,10 @@ PS5 notifications mark start and end. Fetch the folder over FTP.
   dump.log                      progress, process list, errors
   manifest.txt                  one row per module
   <handle>_<name>.bin           memory image of [mapbase, mapbase+mapsize)
-  <handle>_<name>.data.bin      data segment, only when outside the map range
 ```
 
 Manifest columns (tab-separated, hex except the page count):
-`handle path mapbase mapsize textsize database datasize unreadable_pages file`.
+`handle path mapbase mapsize unreadable_pages file`.
 `SKIP:` in `file` marks a range over the 512 MiB cap.
 
 Unreadable 16 KiB pages are zero-filled and counted. Images are raw memory,

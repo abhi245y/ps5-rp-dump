@@ -107,8 +107,9 @@ static void setup(struct fake *f, int loop)
         o.handle = UINT64_C(0x100000000) + i;
         o.mapbase = 0x10000;
         o.mapsize = i == 2 ? RP_CAP + 1 : 65536;
-        o.database = i == 0 ? 0x30001 : 0;
-        o.datasize = i == 0 ? 19 : 0;
+        o.seg_list = UINT64_C(0xffff800000030001);
+        o.seg_count = 4;
+        o.seg_list2 = o.seg_list;
         put(f, 0x600 + i * 0x100, &o, sizeof o);
         const char *path = i == 0 ? "../weird name\t.sprx" : "/system/ok.sprx";
         put(f, (size_t)o.path, path, strlen(path) + 1);
@@ -141,17 +142,17 @@ int main(void)
     f->mode = 1;
     assert(!rp_dump(&io, 0x100, "/out", 0x1234, 1, 42, 0, &r));
     assert(r.modules == 3 && r.skipped == 1 && r.holes == 2);
-    assert(f->nf == 4);
+    assert(f->nf == 3);
     assert(!strcmp(f->files[0].name, "/out/manifest.txt"));
     const char *header =
         "# rp-dump " RP_VERSION " fw=00001234 sdk_fallback=1 pid=42 time=0\n"
-        "handle\tpath\tmapbase\tmapsize\ttextsize\tdatabase\tdatasize\tunreadable_pages\tfile\n";
+        "handle\tpath\tmapbase\tmapsize\tunreadable_pages\tfile\n";
     assert(!memcmp(f->files[0].bytes, header, strlen(header)));
     assert(strstr(f->files[1].name, "100000000_weird_name__sprx.bin"));
     assert(f->files[1].n == 65536);
     for (size_t i = 0; i < 65536; i++)
         assert(f->files[1].bytes[i] == (i >= 16384 && i < 32768 ? 0 : 0xa5));
-    assert(f->files[2].n == 19 && strstr(f->files[2].name, ".data.bin"));
+    assert(f->files[2].n == 65536);
     assert(strstr((char *)f->files[0].bytes, "\\x09"));
     assert(strstr((char *)f->files[0].bytes, "SKIP:"));
     setup(f, 1);
@@ -182,14 +183,13 @@ int main(void)
     setup(f, 0);
     f->fail_kernel_at = 0x700;
     assert(rp_dump(&io, 0x100, "/out", 0, 0, 1, 0, &r));
-    assert(r.modules == 1 && f->nf == 3);
+    assert(r.modules == 1 && f->nf == 2);
     assert(strstr(f->logs, "dynlib object: kernel read failed address=700"));
     setup(f, 0);
     struct rp_obj o;
     memcpy(&o, f->kernel + 0x600, sizeof o);
     o.mapbase = UINT64_MAX - 2;
     o.mapsize = 4;
-    o.datasize = 0;
     put(f, 0x600, &o, sizeof o);
     assert(!rp_dump(&io, 0x100, "/out", 0, 0, 1, 0, &r) && r.skipped == 2);
     setup(f, 0);
@@ -201,7 +201,6 @@ int main(void)
     memcpy(&o, f->kernel + 0x600, sizeof o);
     o.mapbase = 0x10001;
     o.mapsize = 65536;
-    o.datasize = 0;
     o.next = 0;
     put(f, 0x600, &o, sizeof o);
     f->hole = 1;
@@ -221,21 +220,11 @@ int main(void)
     unsigned char buf[20000];
     assert(!rp_read_safe(&io, 0x30001, buf, sizeof buf));
     assert(rp_read_safe(&io, UINT64_MAX, buf, 2));
-    setup(f, 0);
-    memcpy(&o, f->kernel + 0x600, sizeof o);
-    o.next = 0;
-    o.database = o.mapbase + 10;
-    o.datasize = 19;
-    put(f, 0x600, &o, sizeof o);
-    assert(!rp_dump(&io, 0x100, "/out", 0, 0, 1, 0, &r));
-    assert(r.modules == 1 && f->nf == 2);
-    assert(!strstr((char *)f->files[0].bytes, ".data.bin"));
 
     setup(f, 0);
     memcpy(&o, f->kernel + 0x600, sizeof o);
     o.next = 0;
     o.mapsize = 32;
-    o.datasize = 0;
     put(f, 0x600, &o, sizeof o);
     memset(f->kernel + 0x1000, 'x', RP_PATH);
     memcpy(f->kernel + 0x1000, "/dir/odd name\t", 14);

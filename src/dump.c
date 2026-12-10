@@ -191,7 +191,7 @@ int rp_dump(const struct rp_io *io, uint64_t proc, const char *dir, uint32_t fw,
     snprintf(
         line, sizeof line,
         "# rp-dump %s fw=%08x sdk_fallback=%d pid=%d time=%" PRId64 "\n"
-        "handle\tpath\tmapbase\tmapsize\ttextsize\tdatabase\tdatasize\tunreadable_pages\tfile\n",
+        "handle\tpath\tmapbase\tmapsize\tunreadable_pages\tfile\n",
         RP_VERSION, fw, fallback, pid, when);
     if (rp_write_all(io, manifest, line, strlen(line))) {
         logmsg(io, "manifest header write failed: %s: errno=%d (%s)", full, errno, strerror(errno));
@@ -206,9 +206,9 @@ int rp_dump(const struct rp_io *io, uint64_t proc, const char *dir, uint32_t fw,
         goto done;
     while (obj) {
         struct rp_obj o;
-        char path[RP_PATH], escaped[RP_PATH * 4], name[128], file[200], datafile[200], field[480];
-        uint64_t holes = 0, dh = 0;
-        int r, d = 0;
+        char path[RP_PATH], escaped[RP_PATH * 4], name[128], file[200], field[480];
+        uint64_t holes = 0;
+        int r;
         if (count == 512) {
             logmsg(io, "module limit reached: cap=512 next object=%" PRIx64, obj);
             goto done;
@@ -249,7 +249,6 @@ int rp_dump(const struct rp_io *io, uint64_t proc, const char *dir, uint32_t fw,
         rp_name(path, name, sizeof name);
         escape(path, escaped);
         snprintf(file, sizeof file, "%" PRIx64 "_%s.bin", o.handle, name);
-        snprintf(datafile, sizeof datafile, "%" PRIx64 "_%s.data.bin", o.handle, name);
         r = range(io, dir, file, o.mapbase, o.mapsize, &holes);
         result->holes += holes;
         if (r < 0)
@@ -257,23 +256,9 @@ int rp_dump(const struct rp_io *io, uint64_t proc, const char *dir, uint32_t fw,
         snprintf(field, sizeof field, "%s%s", r ? "SKIP:" : "", file);
         if (r)
             result->skipped++;
-        if (o.datasize && (o.mapsize > UINT64_MAX - o.mapbase || o.database < o.mapbase ||
-                           o.database > o.mapbase + o.mapsize ||
-                           o.datasize > o.mapbase + o.mapsize - o.database)) {
-            d = range(io, dir, datafile, o.database, o.datasize, &dh);
-            result->holes += dh;
-            if (d < 0)
-                goto done;
-            size_t used = strlen(field);
-            snprintf(field + used, sizeof field - used, ";%s%s", d ? "SKIP:" : "", datafile);
-            if (d)
-                result->skipped++;
-        }
         snprintf(line, sizeof line,
-                 "%" PRIx64 "\t%s\t%" PRIx64 "\t%" PRIx64 "\t%" PRIx64 "\t%" PRIx64 "\t%" PRIx64
-                 "\t%" PRIu64 "\t%s\n",
-                 o.handle, escaped, o.mapbase, o.mapsize, o.textsize, o.database, o.datasize,
-                 holes + dh, field);
+                 "%" PRIx64 "\t%s\t%" PRIx64 "\t%" PRIx64 "\t%" PRIu64 "\t%s\n",
+                 o.handle, escaped, o.mapbase, o.mapsize, holes, field);
         if (rp_write_all(io, manifest, line, strlen(line))) {
             logmsg(io, "manifest row write failed: %s object=%" PRIx64 " errno=%d (%s)", full, obj,
                    errno, strerror(errno));
