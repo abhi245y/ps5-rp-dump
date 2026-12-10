@@ -79,9 +79,9 @@ execute-only on the PS5, which `kernel_proc_copyout` still reads.
 
 ## Module entry layout
 
-Checked on 13.00 against the memory map and the module's own pointers:
+Checked on 13.00 and 4.03 (identical) against the memory map and the module's own pointers:
 
-| Offset | Field | 13.00 |
+| Offset | Field | 13.00 and 4.03 |
 | --- | --- | --- |
 | 0x00 | next | ok |
 | 0x08 | path | ok |
@@ -115,6 +115,7 @@ Firmware comes from `kernel_get_fw_version()`, falling back to
 | Firmware | Result |
 | --- | --- |
 | 13.00 | 47 modules, 0 skipped, 0 unreadable pages; archive on USB identical to `/data` copy |
+| 4.03 | 43 modules, 0 skipped, 0 unreadable pages; memory map works; same module entry layout |
 
 ## License
 
