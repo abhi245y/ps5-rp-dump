@@ -221,6 +221,15 @@ int rp_dump(const struct rp_io *io, uint64_t proc, const char *dir, uint32_t fw,
         seen[count++] = obj;
         if (kernel_read(io, obj, &o, sizeof o, "dynlib object"))
             goto done;
+        // The whole SDK dynlib_obj_t (0x180 bytes, as kernel_dynlib_obj reads it): the fields
+        // after mapsize differ between firmwares, so keep the raw bytes to find them.
+        unsigned char raw[0x180];
+        if (!kernel_read(io, obj, raw, sizeof raw, "dynlib object raw")) {
+            char hex[sizeof raw * 2 + 1];
+            for (size_t k = 0; k < sizeof raw; k++)
+                snprintf(hex + 2 * k, 3, "%02x", raw[k]);
+            logmsg(io, "object %" PRIx64 " handle=%" PRIx64 " raw=%s", obj, o.handle, hex);
+        }
         size_t j;
         path[RP_PATH - 1] = '\0';
         for (j = 0; j < RP_PATH - 1; j++) {

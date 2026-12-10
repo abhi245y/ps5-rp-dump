@@ -3,6 +3,7 @@
 #ifdef RP_PS5
 #include <ps5/kernel.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,12 +14,19 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+int sceKernelSetProcessName(const char *);
 struct context {
     int pid, logfd, log_error;
 };
 static int kop(void *c, uint64_t a, void *b, size_t n)
 {
     (void)c;
+    // A wrong layout on another firmware yields garbage pointers: never read outside kernel space.
+    // ponytail: range check only; an unmapped kernel address can still fault.
+    if (a < UINT64_C(0xffff800000000000)) {
+        errno = EFAULT;
+        return -1;
+    }
     return kernel_copyout(a, b, n);
 }
 static int pop(void *c, uint64_t a, void *b, size_t n)
@@ -66,6 +74,39 @@ static int mkdir_one(const char *s)
     if (!mkdir(s, 0755))
         return 0;
     return errno == EEXIST && !stat(s, &st) && S_ISDIR(st.st_mode) ? 0 : -1;
+}
+// The process's memory map from sysctl (no kernel reads): every region with its protection and
+// backing path, so segment ranges can be checked without trusting dynlib field offsets.
+static void log_vmmap(struct context *ctx)
+{
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_VMMAP, ctx->pid};
+    size_t size = 0;
+    char msg[600];
+    if (sysctl(mib, 4, NULL, &size, NULL, 0) || !size) {
+        snprintf(msg, sizeof msg, "vmmap: unavailable errno=%d (%s)", errno, strerror(errno));
+        logline(ctx, msg);
+        return;
+    }
+    size += size / 4; // the map can grow between the two calls
+    char *buf = malloc(size);
+    if (!buf || sysctl(mib, 4, buf, &size, NULL, 0)) {
+        snprintf(msg, sizeof msg, "vmmap: read failed errno=%d (%s)", errno, strerror(errno));
+        logline(ctx, msg);
+        free(buf);
+        return;
+    }
+    for (size_t off = 0; off + offsetof(struct kinfo_vmentry, kve_path) <= size;) {
+        struct kinfo_vmentry *e = (struct kinfo_vmentry *)(buf + off);
+        if (e->kve_structsize <= 0 || (size_t)e->kve_structsize > size - off)
+            break;
+        int pathlen = e->kve_structsize - (int)offsetof(struct kinfo_vmentry, kve_path);
+        snprintf(msg, sizeof msg, "vmmap: %016" PRIx64 "-%016" PRIx64 " prot=%x type=%d path=%.*s",
+                 (uint64_t)e->kve_start, (uint64_t)e->kve_end, e->kve_protection, e->kve_type,
+                 pathlen > 0 ? (int)strnlen(e->kve_path, (size_t)pathlen) : 0, e->kve_path);
+        logline(ctx, msg);
+        off += (size_t)e->kve_structsize;
+    }
+    free(buf);
 }
 static int find_pid(struct context *ctx)
 {
@@ -129,6 +170,7 @@ int main(void)
     char dir[128], logpath[160], msg[256];
     const char *failure = "firmware detection failed";
     int rc = 1, fallback = 0, result_ready = 0;
+    sceKernelSetProcessName("rp-dump.elf"); // the name payload managers list
     uint32_t fw = kernel_get_fw_version();
     notify("rp-dump: dumping SceRemotePlay");
     if (!fw) {
@@ -154,6 +196,7 @@ int main(void)
     ctx.pid = find_pid(&ctx);
     if (ctx.pid <= 0)
         goto done;
+    log_vmmap(&ctx);
     uint64_t proc = kernel_get_proc(ctx.pid);
     failure = "kernel process lookup failed";
     if (!proc) {

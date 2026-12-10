@@ -16,7 +16,7 @@ struct fake {
     int nf, mode, calls, close_error, hole, fail_kernel;
     int open_calls, fail_open_call;
     uint64_t fail_kernel_at;
-    char logs[131072];
+    char logs[1 << 20]; // raw dynlib object lines are ~800 bytes per module
     size_t log_size;
 };
 static int kr(void *v, uint64_t a, void *p, size_t n)
