@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <sys/types.h>
-#define RP_VERSION "1.2"
+#define RP_VERSION "1.3"
 #define RP_CAP (UINT64_C(512) * 1024 * 1024)
 #define RP_PATH 512
 /* SDK dynlib_obj prefix; unsigned long is 64 bits on PS5. */

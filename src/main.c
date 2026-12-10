@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "dump.h"
+#include "tar.h"
 #ifdef RP_PS5
 #include <ps5/kernel.h>
 #include <errno.h>
@@ -74,6 +75,69 @@ static int mkdir_one(const char *s)
     if (!mkdir(s, 0755))
         return 0;
     return errno == EEXIST && !stat(s, &st) && S_ISDIR(st.st_mode) ? 0 : -1;
+}
+/* Copy only to an actual USB mount directory; publish after a durable, size-checked copy. */
+static int copy_usb(const char *source, const char *name)
+{
+    struct stat src;
+    if (stat(source, &src) || !S_ISREG(src.st_mode))
+        return -1;
+    struct stat mnt;
+    if (stat("/mnt", &mnt))
+        return -1;
+    for (int usb = 0; usb < 8; usb++) {
+        char dir[32], dest[128], temp[136];
+        struct stat st;
+        snprintf(dir, sizeof dir, "/mnt/usb%d", usb);
+        // /mnt/usb0..7 always exist: only a mounted drive has its own device.
+        if (stat(dir, &st) || !S_ISDIR(st.st_mode) || st.st_dev == mnt.st_dev)
+            continue;
+        snprintf(dest, sizeof dest, "%s/%s", dir, name);
+        snprintf(temp, sizeof temp, "%s.tmp", dest);
+        unlink(temp); // left by an interrupted run
+        int in = open(source, O_RDONLY);
+        if (in < 0)
+            return -1;
+        int out = open(temp, O_WRONLY | O_CREAT | O_EXCL, 0644);
+        if (out < 0) {
+            close(in);
+            continue;
+        }
+        int bad = 0;
+        off_t total = 0;
+        unsigned char buf[16384];
+        struct rp_io io = {.write = wr};
+        for (;;) {
+            ssize_t n = read(in, buf, sizeof buf);
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n < 0) {
+                bad = 1;
+                break;
+            }
+            if (!n)
+                break;
+            if (rp_write_all(&io, out, buf, (size_t)n)) {
+                bad = 1;
+                break;
+            }
+            total += n;
+        }
+        if (total != src.st_size || fstat(out, &st) || st.st_size != src.st_size)
+            bad = 1;
+        if (fsync(out))
+            bad = 1;
+        if (close(out))
+            bad = 1;
+        if (close(in))
+            bad = 1;
+        if (!bad)
+            unlink(dest); // a file from an earlier run
+        if (!bad && !rename(temp, dest))
+            return usb;
+        unlink(temp);
+    }
+    return -1;
 }
 // The process's memory map from sysctl (no kernel reads): every region with its protection and
 // backing path, so segment ranges can be checked without trusting dynlib field offsets.
@@ -167,7 +231,7 @@ int main(void)
     struct context ctx = {.pid = -1, .logfd = -1};
     struct rp_io io = {&ctx, kop, pop, op, wr, cl, logline};
     struct rp_result result = {0};
-    char dir[128], logpath[160], msg[256];
+    char dir[128] = {0}, logpath[160], msg[512];
     const char *failure = "firmware detection failed";
     int rc = 1, fallback = 0, result_ready = 0;
     sceKernelSetProcessName("rp-dump.elf"); // the name payload managers list
@@ -233,13 +297,47 @@ done:
         rc = 1;
         failure = "dump.log write failed";
     }
-    if (rc && result_ready)
+    int dump_failed = rc;
+    char archive[160], name[64], prefix[16];
+    struct stat st;
+    int packed = 0, usb = -1;
+    if (*dir && !stat(dir, &st) && S_ISDIR(st.st_mode)) {
+        snprintf(prefix, sizeof prefix, "%08x", fw);
+        snprintf(name, sizeof name, "rp-dump-%s.tar", prefix);
+        snprintf(archive, sizeof archive, "/data/rp-dump/%s", name);
+        if (!rp_tar_dir(dir, prefix, archive)) {
+            packed = 1;
+            printf("archive saved: %s\n", archive);
+            usb = copy_usb(archive, name);
+            if (usb >= 0)
+                printf("archive copied to /mnt/usb%d/%s\n", usb, name);
+            else
+                printf("no writable USB drive; archive kept at %s\n", archive);
+        } else {
+            printf("tar failed: errno=%d (%s)\n", errno, strerror(errno));
+            rc = 1;
+        }
+    }
+    if (!packed)
+        rc = 1;
+    if (dump_failed && result_ready)
         snprintf(msg, sizeof msg, "rp-dump: %s; modules=%u skipped_ranges=%u unreadable_pages=%llu",
                  failure, result.modules, result.skipped, (unsigned long long)result.holes);
-    else if (rc)
+    else if (dump_failed)
         snprintf(msg, sizeof msg, "rp-dump: %s", failure);
+    else if (!packed)
+        snprintf(msg, sizeof msg, "rp-dump: tar failed; could not save archive");
+    else if (usb >= 0)
+        snprintf(msg, sizeof msg, "rp-dump done: %s saved to USB drive. Send that file.", name);
     else
-        snprintf(msg, sizeof msg, "rp-dump: done %u modules -> %s", result.modules, dir);
+        snprintf(msg, sizeof msg, "rp-dump done: no USB drive found. File kept at %s", archive);
+    if (dump_failed) {
+        size_t n = strlen(msg);
+        snprintf(msg + n, sizeof msg - n, "%s",
+                 !packed  ? " (tar failed; could not save archive)"
+                 : usb >= 0 ? " (partial; file saved to USB drive, send it)"
+                            : " (partial; file kept in /data/rp-dump)");
+    }
     printf("%s\n", msg);
     notify(msg);
     return rc;

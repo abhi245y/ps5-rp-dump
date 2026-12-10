@@ -27,6 +27,7 @@ make test                                           # host tests, ASan/UBSan
 
 Default SDK path: `../ps5-discord/.deps/ps5-payload-sdk`. Host tests fake the
 kernel module list and cover holes, loops, caps, short writes and bad paths.
+Archive tests check ustar headers, checksums, contents and failure cleanup.
 
 ## Run
 
@@ -37,7 +38,12 @@ port 9021). Supported firmwares are those the linked SDK supports.
 nc -q0 <ps5-ip> 9021 < build/rp-dump.elf
 ```
 
-PS5 notifications mark start and end. Fetch the folder over FTP.
+Plug in a USB drive formatted as FAT32 or exFAT before running the payload.
+Wait for the final PS5 notification, then send the `rp-dump-<fw-hex>.tar`
+file from the USB drive. Partial dumps are saved too.
+
+Without a writable USB drive, the archive stays at
+`/data/rp-dump/rp-dump-<fw-hex>.tar`; fetch that one file over FTP.
 
 ## Output
 
