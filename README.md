@@ -15,7 +15,7 @@ payload manager app) and a USB drive formatted as FAT32 or exFAT.
 
 1. Plug the USB drive into the PS5.
 2. Send `rp-dump.elf` with your payload manager, or from a PC:
-   `nc -q0 <ps5-ip> 9021 < rp-dump.elf`
+   `nc -q0 <ps5-ip> 9021 < rp-dump.elf` or even by using ps5upload or any other method.
 3. Wait about 5 seconds for the notification
    `rp-dump done: rp-dump-<fw>.tar saved to USB drive. Send that file.`
 4. Unplug the drive and send the `rp-dump-<fw>.tar` file (about 25 MB).
