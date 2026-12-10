@@ -1,20 +1,97 @@
 # rp-dump
 
-PS5 payload that dumps the loaded (decrypted) modules of the running
-`SceRemotePlay` process to `/data/rp-dump/`. Use it to read struct layouts,
-such as the Avcap2 capture record builder, on firmwares you cannot test.
+PS5 payload that copies the loaded, decrypted modules of the running
+`SceRemotePlay` process into one archive. Use it to read code and struct layouts
+(for example the Avcap2 capture record builder) on firmwares you cannot test
+yourself: someone runs it on their console and sends you the file.
 
-Private research tool. Dumps contain Sony's copyrighted code: keep them
-private and never upload them anywhere public.
+**Private research tool.** The archive contains Sony's copyrighted code. Keep it
+private and never upload it anywhere public.
+
+## For the person running it
+
+You need a jailbroken PS5 with a payload loader (elfldr on port 9021, or a
+payload manager app) and a USB drive formatted as FAT32 or exFAT.
+
+1. Plug the USB drive into the PS5.
+2. Send `rp-dump.elf` with your payload manager, or from a PC:
+   `nc -q0 <ps5-ip> 9021 < rp-dump.elf`
+3. Wait about 5 seconds for the notification
+   `rp-dump done: rp-dump-<fw>.tar saved to USB drive. Send that file.`
+4. Unplug the drive and send the `rp-dump-<fw>.tar` file (about 25 MB).
+
+Without a USB drive the notification says
+`no USB drive found. File kept at /data/rp-dump/rp-dump-<fw>.tar`; fetch that
+file over FTP instead. If the dump fails part way, the notification says why
+and the partial archive is still saved; send it anyway.
+
+The payload shows as `rp-dump.elf` in payload managers and exits on its own.
+
+## What it does
+
+1. Finds the `SceRemotePlay` process by name.
+2. Logs its memory map (`sysctl KERN_PROC_VMMAP`; reads no kernel memory).
+3. Walks the process's module list in the kernel (the list at `proc + 0x3e8`,
+   the same list the SDK's `kernel_dynlib_*` functions use) and copies each
+   module's whole mapping `[mapbase, mapbase + mapsize)` out of the process.
+4. Packs the output folder into `/data/rp-dump/rp-dump-<fw>.tar` and copies it
+   to the first mounted USB drive (`/mnt/usb0`..`usb7`; these folders always
+   exist, so a drive counts only when it is a separate mounted device). Copies
+   are size-checked, synced, and written under a temp name, then renamed.
 
 ## Safety
 
-- Reads only. No ptrace, no writes into the target, no update-surface calls.
-- Memory is read through the PS5 Payload SDK (`kernel_proc_copyout`). The SDK
-  may briefly raise the payload's own credentials for an mdbg read and updates
-  its own pipe bookkeeping for kernel reads. The target and system state are
-  untouched.
-- `SceRemotePlay` keeps running, so the snapshot is not atomic.
+- Reads only: no ptrace, no writes into `SceRemotePlay`, no update calls.
+- Process memory is read with the SDK's `kernel_proc_copyout`. A page that
+  cannot be read is zero-filled and counted, never fatal.
+- Kernel reads are limited to the module list. Addresses outside kernel space
+  are refused, so a garbage pointer from an unexpected layout is not followed.
+  An address inside kernel space that is not mapped could still crash the
+  console; that needs a list layout different from the one the SDK uses.
+- `SceRemotePlay` keeps running, so the snapshot is not atomic. Do not run it
+  during a Remote Play or Go Live session.
+
+## Archive contents
+
+```
+<fw>/dump.log                 progress, process list, memory map, raw module entries
+<fw>/manifest.txt             one row per module
+<fw>/<handle>_<name>.bin      memory image of [mapbase, mapbase+mapsize)
+```
+
+`<fw>` is the firmware in hex (`13000040` = 13.00). Manifest columns
+(tab-separated, hex except the page count):
+`handle path mapbase mapsize unreadable_pages file`. `SKIP:` in `file` marks a
+range over the 512 MiB cap.
+
+`dump.log` also holds:
+
+- `vmmap:` lines: every region of the process with protection and type.
+- `object ... raw=` lines: the first 0x180 bytes of each kernel module entry,
+  to check field layouts on a new firmware without access to the console.
+
+## Reading the images
+
+Images are raw memory, not ELF files. Load one in Ghidra or IDA as raw x86-64
+at base `mapbase` (from the manifest). Relocations and imports are already
+applied. The mapping holds text, read-only data, data and bss; text pages are
+execute-only on the PS5, which `kernel_proc_copyout` still reads.
+
+## Module entry layout
+
+Checked on 13.00 against the memory map and the module's own pointers:
+
+| Offset | Field | 13.00 |
+| --- | --- | --- |
+| 0x00 | next | ok |
+| 0x08 | path | ok |
+| 0x28 | handle | ok |
+| 0x30 | mapbase | ok |
+| 0x38 | mapsize | ok, spans the whole module |
+| 0x40, 0x48, 0x50 | SDK: textsize, database, datasize | not those: 0x40 and 0x50 hold the same kernel pointer, 0x48 is 4 (likely a segment list and count) |
+| 0x68 on | entry, vaddrbase, init, fini, eh_frame | match the SDK |
+
+rp-dump only relies on next, path, handle, mapbase and mapsize.
 
 ## Build and test
 
@@ -23,47 +100,21 @@ Build on a machine with the [PS5 Payload SDK](https://github.com/ps5-payload-dev
 ```
 make all PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk   # build/rp-dump.elf
 make test                                           # host tests, ASan/UBSan
+make test HOST_SANITIZERS=                          # without sanitizer runtimes
 ```
 
 Default SDK path: `../ps5-discord/.deps/ps5-payload-sdk`. Host tests fake the
-kernel module list and cover holes, loops, caps, short writes and bad paths.
-Archive tests check ustar headers, checksums, contents and failure cleanup.
-
-## Run
-
-Requires a jailbroken console with a payload loader (for example elfldr on
-port 9021). Supported firmwares are those the linked SDK supports.
-
-```
-nc -q0 <ps5-ip> 9021 < build/rp-dump.elf
-```
-
-Plug in a USB drive formatted as FAT32 or exFAT before running the payload.
-Wait for the final PS5 notification, then send the `rp-dump-<fw-hex>.tar`
-file from the USB drive. Partial dumps are saved too.
-
-Without a writable USB drive, the archive stays at
-`/data/rp-dump/rp-dump-<fw-hex>.tar`; fetch that one file over FTP.
-
-## Output
-
-```
-/data/rp-dump/<fw-hex>/
-  dump.log                      progress, process list, errors
-  manifest.txt                  one row per module
-  <handle>_<name>.bin           memory image of [mapbase, mapbase+mapsize)
-```
-
-Manifest columns (tab-separated, hex except the page count):
-`handle path mapbase mapsize unreadable_pages file`.
-`SKIP:` in `file` marks a range over the 512 MiB cap.
-
-Unreadable 16 KiB pages are zero-filled and counted. Images are raw memory,
-not ELF files: load them in Ghidra/IDA as raw x86-64 at base `mapbase`.
-Relocations and imports are already resolved.
+kernel module list (holes, loops, caps, short writes, bad paths) and check the
+tar writer (ustar headers, checksums, contents, cleanup on failure).
 
 Firmware comes from `kernel_get_fw_version()`, falling back to
-`kern.sdk_version`. A rerun overwrites files of the same name.
+`kern.sdk_version`. A rerun overwrites the folder's files and the archive.
+
+## Tested
+
+| Firmware | Result |
+| --- | --- |
+| 13.00 | 47 modules, 0 skipped, 0 unreadable pages; archive on USB identical to `/data` copy |
 
 ## License
 
