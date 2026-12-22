@@ -142,6 +142,11 @@ int main(void)
     f->mode = 1;
     assert(!rp_dump(&io, 0x100, "/out", 0x1234, 1, 42, 0, &r));
     assert(r.modules == 3 && r.skipped == 1 && r.holes == 2);
+    assert(strstr(f->logs, "proc+0x380:"));
+    assert(strstr(f->logs, "proc+0x460:"));
+    assert(strstr(f->logs, "dynlib: proc=100 head=500"));
+    assert(strstr(f->logs, "dynlib: first_obj=600"));
+    assert(strstr(f->logs, "unreadable page: file=100000000_weird_name__sprx.bin addr=14000"));
     assert(f->nf == 3);
     assert(!strcmp(f->files[0].name, "/out/manifest.txt"));
     const char *header =
@@ -197,6 +202,8 @@ int main(void)
     put(f, 0x500, &empty, 8);
     assert(!rp_dump(&io, 0x100, "/out", 0, 0, 1, 0, &r));
     assert(r.modules == 0 && f->nf == 1);
+    assert(strstr(f->logs, "proc+0x380:"));
+    assert(strstr(f->logs, "proc+0x3e0:"));
     setup(f, 0);
     memcpy(&o, f->kernel + 0x600, sizeof o);
     o.mapbase = 0x10001;

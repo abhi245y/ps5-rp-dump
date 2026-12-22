@@ -135,6 +135,7 @@ static int range(const struct rp_io *io, const char *dir, const char *file, uint
             logmsg(io, "binary close failed: %s: errno=%d (%s)", full, errno, strerror(errno));
         return -1;
     }
+    uint64_t logged_holes = 0;
     while (off < size) {
         size_t n = (size - off > 65536) ? 65536 : (size_t)(size - off);
         /* End chunks at PS5 page boundaries, so retries count each page once. */
@@ -146,9 +147,15 @@ static int range(const struct rp_io *io, const char *dir, const char *file, uint
                 size_t k = 16384 - (size_t)((base + off + pos) % 16384);
                 if (k > n - pos)
                     k = n - pos;
+                errno = 0;
                 if (rp_read_safe(io, base + off + pos, buf + pos, k)) {
                     memset(buf + pos, 0, k);
                     ++*holes;
+                    if (logged_holes < 8) {
+                        logmsg(io, "unreadable page: file=%s addr=%" PRIx64 " size=%zu errno=%d (%s)",
+                               file, base + off + pos, k, errno, strerror(errno));
+                        logged_holes++;
+                    }
                 }
                 pos += k;
             }
@@ -170,6 +177,17 @@ static int range(const struct rp_io *io, const char *dir, const char *file, uint
              rc ? "write/close failed" : "dumped", *holes);
     io->log(io->ctx, msg);
     return rc;
+}
+static void dump_proc_window(const struct rp_io *io, uint64_t proc)
+{
+    if (!proc || proc > UINT64_MAX - 0x480)
+        return;
+    uint64_t words[32];
+    if (kernel_read(io, proc + 0x380, words, sizeof words, "proc diag window"))
+        return;
+    for (unsigned i = 0; i < 32; i += 4)
+        logmsg(io, "proc+0x%03x: %016" PRIx64 " %016" PRIx64 " %016" PRIx64 " %016" PRIx64,
+               0x380u + i * 8u, words[i], words[i + 1], words[i + 2], words[i + 3]);
 }
 int rp_dump(const struct rp_io *io, uint64_t proc, const char *dir, uint32_t fw, int fallback,
             int pid, int64_t when, struct rp_result *result)
@@ -201,9 +219,13 @@ int rp_dump(const struct rp_io *io, uint64_t proc, const char *dir, uint32_t fw,
         logmsg(io, "invalid process address=%" PRIx64 ": dynlib offset overflow or null", proc);
         goto done;
     }
-    if (kernel_read(io, proc + 0x3e8, &head, sizeof head, "dynlib head pointer") ||
-        kernel_read(io, head, &obj, sizeof obj, "dynlib first object"))
+    dump_proc_window(io, proc);
+    if (kernel_read(io, proc + 0x3e8, &head, sizeof head, "dynlib head pointer"))
         goto done;
+    logmsg(io, "dynlib: proc=%" PRIx64 " head=%" PRIx64, proc, head);
+    if (!head || kernel_read(io, head, &obj, sizeof obj, "dynlib first object"))
+        goto done;
+    logmsg(io, "dynlib: first_obj=%" PRIx64, obj);
     while (obj) {
         struct rp_obj o;
         char path[RP_PATH], escaped[RP_PATH * 4], name[128], file[200], field[480];

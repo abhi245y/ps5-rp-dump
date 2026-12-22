@@ -5,9 +5,6 @@ PS5 payload that copies the loaded, decrypted modules of the running
 (for example the Avcap2 capture record builder) on firmwares you cannot test
 yourself: someone runs it on their console and sends you the file.
 
-**Private research tool.** The archive contains Sony's copyrighted code. Keep it
-private and never upload it anywhere public.
-
 ## For the person running it
 
 You need a jailbroken PS5 with a payload loader (elfldr on port 9021, or a
@@ -22,8 +19,13 @@ payload manager app) and a USB drive formatted as FAT32 or exFAT.
 
 Without a USB drive the notification says
 `no USB drive found. File kept at /data/rp-dump/rp-dump-<fw>.tar`; fetch that
-file over FTP instead. If the dump fails part way, the notification says why
-and the partial archive is still saved; send it anyway.
+file over FTP instead. If the dump fails part way, the notification says why,
+the partial archive is still saved, and a standalone `rp-dump-<fw>.log` is also
+copied to the USB drive (with best-effort `fsync` to `/data/rp-dump/<fw>/dump.log`)
+so you can send the diagnostic log even if archiving fails. If the console crashes
+during a dump, fetch `/data/rp-dump/<fw>/dump.log` over FTP **before** rerunning,
+because a rerun overwrites it. If no `rp-dump: dumping SceRemotePlay` notification
+appears at all, the payload likely exited before `main()` (check the SDK version).
 
 The payload shows as `rp-dump.elf` in payload managers and exits on its own.
 
@@ -95,12 +97,15 @@ rp-dump only relies on next, path, handle, mapbase and mapsize.
 
 ## Build and test
 
-Build on a machine with the [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk):
+Build on a machine with the [PS5 Payload SDK](https://github.com/ps5-payload-dev/sdk).
+**For PS5 14.00 / 14.10, build against SDK `v0.45+`; for 14.20 / 14.22 (or all 14.xx),
+use `v0.50+`:** older SDKs (`<= v0.44`) lack 14.xx `__kernel_init` cases in `crt1.o`
+and exit before `main()`. Always clean when switching SDKs:
 
 ```
-make all PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk   # build/rp-dump.elf
-make test                                           # host tests, ASan/UBSan
-make test HOST_SANITIZERS=                          # without sanitizer runtimes
+make clean all PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk   # build/rp-dump.elf
+make test                                                 # host tests, ASan/UBSan
+make test HOST_SANITIZERS=                                # without sanitizer runtimes
 ```
 
 Default SDK path: `../ps5-discord/.deps/ps5-payload-sdk`. Host tests fake the
